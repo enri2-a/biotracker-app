@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>BioTracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d6f5c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#f6f7f5;--fg:#1b2420;--mut:#5d6b64;--card:#fff;--ac:#1d6f5c;--on:#fff;--bd:#d9dfdb;--er:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#121816;--fg:#e8efeb;--mut:#9aaaa2;--card:#1b2420;--ac:#4cc0a3;--on:#08130f;--bd:#2c3833;--er:#f2b8b5}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;align-items:center;gap:8px;padding:12px 16px}
+h1{font-size:18px;margin:0;flex:1}
+#st{font-size:13px;color:var(--mut)}
+button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px 12px}
+nav{display:flex;gap:6px;padding:0 16px 8px}nav button{flex:1}
+nav .on,.main{background:var(--ac);color:var(--on);border-color:var(--ac)}
+main,#cfg{padding:8px 16px 32px;max-width:560px;margin:0 auto}
+label{display:block;font-size:14px;color:var(--mut);margin:10px 0 0;flex:1}
+input,select,textarea{display:block;width:100%;font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;margin-top:4px}
+.row{display:flex;gap:8px}.main{width:100%;margin-top:16px;padding:12px;font-weight:600}
+.item{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px 12px;margin-top:8px}
+.item small{display:block;color:var(--mut)}.item div{display:flex;gap:8px;margin-top:8px}.item button{padding:4px 10px;font-size:14px}
+.tag{font-size:12px;color:var(--on);background:var(--ac);border-radius:6px;padding:1px 6px;margin-left:6px}
+#msg{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));background:var(--fg);color:var(--bg);border-radius:10px;padding:10px 14px}
+#msg.er{background:var(--er);color:#fff}
+</style>
+</head>
+<body>
+<header><h1>BioTracker</h1><span id="st"></span><button id="gear" aria-label="Impostazioni">⚙</button></header>
+<nav><button data-t="pasto" class="on">Pasto</button><button data-t="all">Allenamento</button><button data-t="oggi">Oggi</button></nav>
+<main>
+<section id="pasto">
+ <label>Cosa hai mangiato<textarea id="p-testo" rows="4" placeholder="Alimenti e quantità"></textarea></label>
+ <div class="row"><label>Giorno<input type="date" id="p-d"></label><label>Ora<input type="time" id="p-t"></label></div>
+ <button class="main" id="p-save">Salva pasto</button>
+</section>
+<section id="all" hidden>
+ <div class="row"><label>Giorno<input type="date" id="a-d"></label><label>Inizio<input type="time" id="a-i"></label><label>Fine<input type="time" id="a-f"></label></div>
+ <label>Intensità percepita (1–10)<select id="a-r"></select></label>
+ <label>Attività (facoltativa)<select id="a-a"></select></label>
+ <button class="main" id="a-save">Salva allenamento</button>
+</section>
+<section id="oggi" hidden><p style="color:var(--mut);font-size:14px">Voci scritte oggi. Si possono modificare o eliminare.</p><div id="lista"></div></section>
+</main>
+<div id="cfg" hidden>
+ <h2 style="font-size:17px">Impostazioni</h2>
+ <label>Repo dei dati (proprietario/nome)<input id="c-repo" autocapitalize="off" autocorrect="off"></label>
+ <label>Token GitHub (resta solo su questo telefono)<input id="c-tok" type="password" autocomplete="off"></label>
+ <button class="main" id="c-save">Salva e prova la connessione</button>
+ <button style="width:100%;margin-top:8px" id="c-back">Chiudi</button>
+</div>
+<div id="msg" hidden></div>
+<script>
+const $=s=>document.querySelector(s),pad=n=>String(n).padStart(2,'0');
+const LS={get:(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch{return d}},set:(k,v)=>localStorage.setItem(k,JSON.stringify(v))};
+let cfg=LS.get('bt_cfg',{repo:'enri2-a/biotracker-data',token:''}),pending=LS.get('bt_pending',[]),remote=LS.get('bt_cache',{day:'',events:[]}),editing=null,touched=false,syncing=false;
+const ATT=['Camminata','Cardio','Zona 2','Forza','Mobilità','Nuoto'];
+const isoLocal=d=>{const o=-d.getTimezoneOffset(),s=o>=0?'+':'-';return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${s}${pad(Math.floor(Math.abs(o)/60))}:${pad(Math.abs(o)%60)}`};
+const today=()=>isoLocal(new Date()).slice(0,10),dayOf=iso=>iso.slice(0,10),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const uid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c=='x'?r:r&3|8).toString(16)});
+const b64e=s=>{let r='';new TextEncoder().encode(s).forEach(x=>r+=String.fromCharCode(x));return btoa(r)};
+const b64d=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g,'')),c=>c.charCodeAt(0)));
+const ev=(tipo,ts,of,reg,payload,corregge)=>({id:uid(),v:1,tipo,ts,ora_fonte:of,registrato_il:reg,fonte:'pwa',corregge:corregge||null,payload});
+function msg(t,er){const m=$('#msg');m.textContent=t;m.className=er?'er':'';m.hidden=false;clearTimeout(msg.t);msg.t=setTimeout(()=>m.hidden=true,er?6000:2500)}
+const savePending=()=>LS.set('bt_pending',pending);
+
+/* ---- GitHub: un file al giorno, una riga per evento ---- */
+const api=(p,o={})=>fetch(`https://api.github.com/repos/${cfg.repo}/contents/${p}`,{cache:'no-store',...o,headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+cfg.token,'X-GitHub-Api-Version':'2022-11-28',...(o.body?{'Content-Type':'application/json'}:{})}});
+const filePath=d=>`events/${d.slice(0,4)}/${d}.jsonl`;
+async function getDay(d){const r=await api(filePath(d));if(r.status==404)return{sha:null,text:''};if(!r.ok)throw new Error('GitHub '+r.status+(r.status==401?' (token non valido)':''));const j=await r.json();return{sha:j.sha,text:b64d(j.content)}}
+async function pushDay(d,evs){
+ for(let i=0;i<3;i++){
+  const{sha,text}=await getDay(d),nuovi=evs.filter(e=>!text.includes(e.id));
+  if(!nuovi.length)return;
+  const base=text&&!text.endsWith('\n')?text+'\n':text,body={message:`eventi ${d} (pwa)`,content:b64e(base+nuovi.map(e=>JSON.stringify(e)).join('\n')+'\n')};
+  if(sha)body.sha=sha;
+  const r=await api(filePath(d),{method:'PUT',body:JSON.stringify(body)});
+  if(r.ok)return;if(r.status!=409&&r.status!=422)throw new Error('GitHub '+r.status+(r.status==403||r.status==404?' (controlla i permessi del token)':''));
+ }
+ throw new Error('conflitto ripetuto, riprova')}
+async function sync(){
+ if(syncing||!pending.length)return;
+ if(!cfg.token){msg('Imposta il token in ⚙: le voci restano in coda',1);return}
+ if(!navigator.onLine){status();return}
+ syncing=true;status();
+ try{const by={};pending.forEach(e=>(by[dayOf(e.registrato_il)]=by[dayOf(e.registrato_il)]||[]).push(e));
+  for(const[d,evs]of Object.entries(by)){await pushDay(d,evs);pending=pending.filter(p=>!evs.includes(p));savePending()}
+  msg('Inviato ✓')}catch(e){msg('Non inviato: '+e.message,1)}
+ syncing=false;status();await loadRemote()}
+async function loadRemote(){
+ if(cfg.token&&navigator.onLine){try{const{text}=await getDay(today());remote={day:today(),events:text.split('\n').filter(Boolean).map(l=>JSON.parse(l))};LS.set('bt_cache',remote)}catch{}}
+ render()}
+
+/* ---- stato attuale delle voci di oggi (correzioni applicate) ---- */
+function current(){
+ const all=[...(remote.day==today()?remote.events:[]),...pending.filter(e=>dayOf(e.registrato_il)==today())],sost=new Set(all.filter(e=>e.corregge).map(e=>e.corregge));
+ return all.filter(e=>!sost.has(e.id)&&e.payload!==null&&(e.tipo=='pasto'||e.tipo=='allenamento')).sort((a,b)=>a.ts<b.ts?-1:1)}
+function desc(e){const p=e.payload,h=e.ts.slice(11,16),d=dayOf(e.ts)!=today()?e.ts.slice(8,10)+'/'+e.ts.slice(5,7)+' ':'';
+ return e.tipo=='pasto'?`${d}${h} · ${esc(p.testo)}${p.stato_stima=='stimato'?'':' <small>da stimare</small>'}`:`${d}${h}–${p.fine.slice(11,16)} · RPE ${p.rpe}${p.attivita?' · '+esc(p.attivita):''}`}
+function render(){
+ const l=current();
+ $('#lista').innerHTML=l.length?l.map(e=>`<div class="item">${e.tipo=='pasto'?'🍽':'🏃'} ${desc(e)}${pending.some(p=>p.id==e.id)?'<span class="tag">da inviare</span>':''}<div><button data-a="mod" data-id="${e.id}">Modifica</button><button data-a="del" data-id="${e.id}">Elimina</button></div></div>`).join(''):'<p>Nessuna voce oggi.</p>';
+ status()}
+function status(){$('#st').textContent=syncing?'invio…':pending.length?pending.length+' da inviare':navigator.onLine?'':'offline'}
+
+/* ---- salvataggio, modifica, eliminazione ---- */
+function commit(tipo,ts,of,payload){
+ const now=isoLocal(new Date()),p=editing&&pending.find(x=>x.id==editing.id);
+ if(p){p.ts=ts;p.ora_fonte=of;p.payload=payload}else pending.push(ev(tipo,ts,of,now,payload,editing&&editing.id));
+ savePending();resetForms();show('oggi');render();sync()}
+function elimina(id){
+ const e=current().find(x=>x.id==id),p=pending.find(x=>x.id==id);if(!e||!confirm('Eliminare questa voce?'))return;
+ if(p&&!p.corregge)pending=pending.filter(x=>x!==p);else if(p)p.payload=null;else pending.push(ev(e.tipo,e.ts,e.ora_fonte,isoLocal(new Date()),null,e.id));
+ savePending();render();sync()}
+function modifica(id){
+ const e=current().find(x=>x.id==id);if(!e)return;editing={id,payload:e.payload};
+ if(e.tipo=='pasto'){$('#p-testo').value=e.payload.testo;$('#p-d').value=dayOf(e.ts);$('#p-t').value=e.ts.slice(11,16);$('#p-save').textContent='Salva modifica';show('pasto')}
+ else{$('#a-d').value=dayOf(e.ts);$('#a-i').value=e.ts.slice(11,16);$('#a-f').value=e.payload.fine.slice(11,16);$('#a-r').value=e.payload.rpe;$('#a-a').value=e.payload.attivita||'';$('#a-save').textContent='Salva modifica';show('all')}}
+function resetForms(){
+ const n=new Date(),t=pad(n.getHours())+':'+pad(n.getMinutes());editing=null;touched=false;
+ $('#p-testo').value='';$('#p-d').value=$('#a-d').value=today();$('#p-t').value=t;$('#a-i').value=$('#a-f').value='';$('#a-r').value='';$('#a-a').value='';
+ $('#p-save').textContent='Salva pasto';$('#a-save').textContent='Salva allenamento'}
+const ts=(d,t)=>isoLocal(new Date(`${d}T${t}:00`));
+$('#p-save').onclick=()=>{
+ const testo=$('#p-testo').value.trim(),d=$('#p-d').value,t=$('#p-t').value;if(!testo||!d||!t)return msg('Scrivi cosa hai mangiato e l’ora',1);
+ let pl={testo,stato_stima:'da_stimare'};const b=editing&&editing.payload;
+ if(b){pl={...b,testo};if(b.testo!=testo&&b.stato_stima=='stimato'){pl.stato_stima='da_stimare';delete pl.macro;delete pl.fonte_macro}}
+ commit('pasto',ts(d,t),touched?'ricordo':'tap',pl)};
+$('#a-save').onclick=()=>{
+ const d=$('#a-d').value,i=$('#a-i').value,f=$('#a-f').value,r=parseInt($('#a-r').value);if(!d||!i||!f||!r)return msg('Servono giorno, inizio, fine e intensità',1);
+ const t0=ts(d,i),t1=ts(d,f);if(t1<=t0)return msg('La fine deve essere dopo l’inizio',1);
+ const pl={fine:t1,rpe:r};if($('#a-a').value)pl.attivita=$('#a-a').value;commit('allenamento',t0,'ricordo',pl)};
+['#p-d','#p-t'].forEach(s=>$(s).addEventListener('input',()=>touched=true));
+
+/* ---- interfaccia ---- */
+function show(t){['pasto','all','oggi'].forEach(x=>$('#'+x).hidden=x!=t);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));$('#cfg').hidden=true;$('main').hidden=false}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.t));
+$('#lista').onclick=e=>{const b=e.target.closest('button');if(b)b.dataset.a=='del'?elimina(b.dataset.id):modifica(b.dataset.id)};
+$('#gear').onclick=()=>{$('#c-repo').value=cfg.repo;$('#c-tok').value=cfg.token;$('main').hidden=true;$('#cfg').hidden=false};
+$('#c-back').onclick=()=>show('pasto');
+$('#c-save').onclick=async()=>{cfg={repo:$('#c-repo').value.trim(),token:$('#c-tok').value.trim()};LS.set('bt_cfg',cfg);
+ try{await getDay(today());msg('Connesso ✓');show('pasto');sync();loadRemote()}catch(e){msg('Connessione non riuscita: '+e.message,1)}};
+$('#a-r').innerHTML='<option value="">—</option>'+[1,2,3,4,5,6,7,8,9,10].map(n=>`<option>${n}</option>`).join('');
+$('#a-a').innerHTML='<option value="">—</option>'+ATT.map(a=>`<option>${a}</option>`).join('');
+addEventListener('online',()=>{sync();loadRemote()});addEventListener('offline',status);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){sync();loadRemote()}});
+resetForms();render();sync();loadRemote();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
