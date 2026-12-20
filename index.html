@@ -50,6 +50,7 @@ input,select,textarea{display:block;width:100%;font:inherit;color:var(--fg);back
  <h2 style="font-size:17px">Impostazioni</h2>
  <label>Repo dei dati (proprietario/nome)<input id="c-repo" autocapitalize="off" autocorrect="off"></label>
  <label>Token GitHub (resta solo su questo telefono)<input id="c-tok" type="password" autocomplete="off"></label>
+ <label>Cartella degli eventi (events-test = prova, events = dati veri)<input id="c-dir" autocapitalize="off" autocorrect="off"></label>
  <button class="main" id="c-save">Salva e prova la connessione</button>
  <button style="width:100%;margin-top:8px" id="c-back">Chiudi</button>
 </div>
@@ -57,7 +58,7 @@ input,select,textarea{display:block;width:100%;font:inherit;color:var(--fg);back
 <script>
 const $=s=>document.querySelector(s),pad=n=>String(n).padStart(2,'0');
 const LS={get:(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch{return d}},set:(k,v)=>localStorage.setItem(k,JSON.stringify(v))};
-let cfg=LS.get('bt_cfg',{repo:'enri2-a/biotracker-data',token:''}),pending=LS.get('bt_pending',[]),remote=LS.get('bt_cache',{day:'',events:[]}),editing=null,touched=false,syncing=false;
+let cfg=LS.get('bt_cfg',{repo:'enri2-a/biotracker-data',token:'',dir:'events-test'}),pending=LS.get('bt_pending',[]),remote=LS.get('bt_cache',{day:'',events:[]}),editing=null,touched=false,syncing=false;
 const ATT=['Camminata','Cardio','Zona 2','Forza','Mobilità','Nuoto'];
 const isoLocal=d=>{const o=-d.getTimezoneOffset(),s=o>=0?'+':'-';return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${s}${pad(Math.floor(Math.abs(o)/60))}:${pad(Math.abs(o)%60)}`};
 const today=()=>isoLocal(new Date()).slice(0,10),dayOf=iso=>iso.slice(0,10),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -70,7 +71,7 @@ const savePending=()=>LS.set('bt_pending',pending);
 
 /* ---- GitHub: un file al giorno, una riga per evento ---- */
 const api=(p,o={})=>fetch(`https://api.github.com/repos/${cfg.repo}/contents/${p}`,{cache:'no-store',...o,headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+cfg.token,'X-GitHub-Api-Version':'2022-11-28',...(o.body?{'Content-Type':'application/json'}:{})}});
-const filePath=d=>`events/${d.slice(0,4)}/${d}.jsonl`;
+const dir=()=>cfg.dir||'events-test',filePath=d=>`${dir()}/${d.slice(0,4)}/${d}.jsonl`;
 async function getDay(d){const r=await api(filePath(d));if(r.status==404)return{sha:null,text:''};if(!r.ok)throw new Error('GitHub '+r.status+(r.status==401?' (token non valido)':''));const j=await r.json();return{sha:j.sha,text:b64d(j.content)}}
 async function pushDay(d,evs){
  for(let i=0;i<3;i++){
@@ -105,7 +106,7 @@ function render(){
  const l=current();
  $('#lista').innerHTML=l.length?l.map(e=>`<div class="item">${e.tipo=='pasto'?'🍽':'🏃'} ${desc(e)}${pending.some(p=>p.id==e.id)?'<span class="tag">da inviare</span>':''}<div><button data-a="mod" data-id="${e.id}">Modifica</button><button data-a="del" data-id="${e.id}">Elimina</button></div></div>`).join(''):'<p>Nessuna voce oggi.</p>';
  status()}
-function status(){$('#st').textContent=syncing?'invio…':pending.length?pending.length+' da inviare':navigator.onLine?'':'offline'}
+function status(){$('#st').textContent=(dir()!='events'?'PROVA · ':'')+(syncing?'invio…':pending.length?pending.length+' da inviare':navigator.onLine?'':'offline')}
 
 /* ---- salvataggio, modifica, eliminazione ---- */
 function commit(tipo,ts,of,payload){
@@ -140,10 +141,13 @@ $('#a-save').onclick=()=>{
 function show(t){['pasto','all','oggi'].forEach(x=>$('#'+x).hidden=x!=t);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));$('#cfg').hidden=true;$('main').hidden=false}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.t));
 $('#lista').onclick=e=>{const b=e.target.closest('button');if(b)b.dataset.a=='del'?elimina(b.dataset.id):modifica(b.dataset.id)};
-$('#gear').onclick=()=>{$('#c-repo').value=cfg.repo;$('#c-tok').value=cfg.token;$('main').hidden=true;$('#cfg').hidden=false};
+$('#gear').onclick=()=>{$('#c-repo').value=cfg.repo;$('#c-tok').value=cfg.token;$('#c-dir').value=dir();$('main').hidden=true;$('#cfg').hidden=false};
 $('#c-back').onclick=()=>show('pasto');
-$('#c-save').onclick=async()=>{cfg={repo:$('#c-repo').value.trim(),token:$('#c-tok').value.trim()};LS.set('bt_cfg',cfg);
- try{await getDay(today());msg('Connesso ✓');show('pasto');sync();loadRemote()}catch(e){msg('Connessione non riuscita: '+e.message,1)}};
+$('#c-save').onclick=async()=>{const n={repo:$('#c-repo').value.trim(),token:$('#c-tok').value.trim(),dir:$('#c-dir').value.trim().replace(/^\/+|\/+$/g,'')||'events-test'};
+ if(n.dir!=dir()&&pending.length)return msg('Hai voci in coda: inviale prima di cambiare cartella',1);
+ const old=cfg;cfg=n;
+ try{const r=await api('README.md');if(r.status==401)throw new Error('token non valido');if(!r.ok)throw new Error('repo non trovato o token senza accesso ('+r.status+')');
+  LS.set('bt_cfg',cfg);remote={day:'',events:[]};msg('Connesso ✓');show('pasto');sync();loadRemote()}catch(e){cfg=old;msg('Connessione non riuscita: '+e.message,1)}};
 $('#a-r').innerHTML='<option value="">—</option>'+[1,2,3,4,5,6,7,8,9,10].map(n=>`<option>${n}</option>`).join('');
 $('#a-a').innerHTML='<option value="">—</option>'+ATT.map(a=>`<option>${a}</option>`).join('');
 addEventListener('online',()=>{sync();loadRemote()});addEventListener('offline',status);
