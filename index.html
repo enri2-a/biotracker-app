@@ -27,11 +27,14 @@ input,select,textarea{display:block;width:100%;font:inherit;color:var(--fg);back
 .tag{font-size:12px;color:var(--on);background:var(--ac);border-radius:6px;padding:1px 6px;margin-left:6px}
 #msg{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));background:var(--fg);color:var(--bg);border-radius:10px;padding:10px 14px}
 #msg.er{background:var(--er);color:#fff}
+nav{flex-wrap:wrap}nav button{flex:1 0 30%}
+.f span{display:block;font-size:14px;color:var(--mut);margin-top:12px}.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.chips button{padding:6px 10px;min-width:40px}
+.chips .sel{background:var(--ac);color:var(--on);border-color:var(--ac)}details{margin-top:14px}summary{color:var(--mut)}
 </style>
 </head>
 <body>
 <header><h1>BioTracker</h1><span id="st"></span><button id="gear" aria-label="Impostazioni">⚙</button></header>
-<nav><button data-t="pasto" class="on">Pasto</button><button data-t="all">Allenamento</button><button data-t="oggi">Oggi</button></nav>
+<nav><button data-t="mattina">Mattina</button><button data-t="pasto" class="on">Pasto</button><button data-t="all">Allenamento</button><button data-t="sera">Sera</button><button data-t="oggi">Oggi</button></nav>
 <main>
 <section id="pasto">
  <label>Cosa hai mangiato<textarea id="p-testo" rows="4" placeholder="Alimenti e quantità"></textarea></label>
@@ -45,6 +48,13 @@ input,select,textarea{display:block;width:100%;font:inherit;color:var(--fg);back
  <label>Attività (facoltativa)<select id="a-a"></select></label>
  <button class="main" id="a-save">Salva allenamento</button>
  <button id="a-annulla" hidden style="width:100%;margin-top:8px">Annulla modifica</button>
+</section>
+<section id="diario" hidden>
+ <h2 id="d-tit" style="font-size:17px;margin:4px 0"></h2>
+ <label>Giorno<input type="date" id="d-d"></label>
+ <div id="d-box"></div>
+ <label>Journal / note (facoltativo)<textarea id="d-nota" rows="4"></textarea></label>
+ <button class="main" id="d-save">Salva</button>
 </section>
 <section id="oggi" hidden><p style="color:var(--mut);font-size:14px">Voci scritte oggi. Si possono modificare o eliminare.</p><div id="lista"></div></section>
 </main>
@@ -140,8 +150,41 @@ $('#a-save').onclick=()=>{
 $('#p-annulla').onclick=$('#a-annulla').onclick=()=>{resetForms();show('oggi')};
 ['#p-d','#p-t'].forEach(s=>$(s).addEventListener('input',()=>touched=true));
 
+/* ---- diario (mattina e sera): i campi vengono dal registro schema/campi.v1.json ---- */
+let reg=LS.get('bt_reg',null),mom='sera',form={},base={};
+async function loadReg(){if(!cfg.token||!navigator.onLine)return;try{const r=await api('schema/campi.v1.json');if(r.ok){reg=JSON.parse(b64d((await r.json()).content));LS.set('bt_reg',reg);if(!$('#diario').hidden)paint()}}catch{}}
+const FIELDS=(m,st)=>(reg?reg.campi:[]).filter(c=>c.momento_previsto==m&&c.stato==st);
+function ctl(c){const id=c.campo,dom=esc(c.domanda||id),B=(a,l)=>`<button type="button" data-c="${id}" ${a}>${esc(l)}</button>`;
+ if(c.tipo=='scala'){let o='';for(let n=c.min;n<=c.max;n++)o+=B(`data-v="${n}"`,n);return`<div class="f"><span>${dom}</span><div class="chips">${o}</div></div>`}
+ if(c.tipo=='booleano')return`<div class="f"><span>${dom}</span><div class="chips">${B('data-v="true"','Sì')}${B('data-v="false"','No')}</div></div>`;
+ if(c.tipo=='opzioni')return`<div class="f"><span>${dom}</span><div class="chips">${c.opzioni.map((v,i)=>B(`data-i="${i}"`,c.etichette?c.etichette[i]:v)).join('')}</div></div>`;
+ const ty=c.tipo=='orario'?'time':c.tipo=='numero'?'number':'text';return`<label>${dom}<input type="${ty}"${ty=='number'?' step="any"':''} data-c="${id}"></label>`}
+function paint(){const box=$('#d-box');
+ if(!reg){box.innerHTML='<p>Carico i campi dal repo… la prima volta serve la connessione.</p>';return}
+ const a=FIELDS(mom,'attivo').map(ctl).join(''),s=FIELDS(mom,'solo_se_accade').map(ctl).join('');
+ box.innerHTML=a+(s?`<details><summary>Solo se è successo</summary>${s}</details>`:'');marca()}
+function marca(){if(!reg)return;document.querySelectorAll('#d-box [data-c]').forEach(e=>{const v=form[e.dataset.c];
+ if(e.tagName=='BUTTON'){const c=reg.campi.find(x=>x.campo==e.dataset.c),mine=e.dataset.i!=null?c.opzioni[e.dataset.i]:JSON.parse(e.dataset.v);e.classList.toggle('sel',v!==undefined&&v===mine)}else e.value=v===undefined?'':v})}
+function pick(c,v){if(form[c]===v)delete form[c];else form[c]=v;marca()}
+$('#d-box').onclick=e=>{const b=e.target.closest('button[data-c]');if(b)pick(b.dataset.c,b.dataset.i!=null?reg.campi.find(x=>x.campo==b.dataset.c).opzioni[b.dataset.i]:JSON.parse(b.dataset.v))};
+$('#d-box').oninput=e=>{const i=e.target;if(!i.dataset||!i.dataset.c)return;if(i.value==='')delete form[i.dataset.c];else form[i.dataset.c]=i.type=='number'?parseFloat(i.value):i.value};
+async function openDiario(){$('#d-tit').textContent=mom=='sera'?'Diario della sera':'Diario del mattino';$('#d-d').value=$('#d-d').value||today();$('#d-nota').value='';form={};base={};paint();await loadVals()}
+async function loadVals(){const g=$('#d-d').value;let L=[...(remote.day==today()?remote.events:[]),...pending];
+ if(g!=today()&&cfg.token&&navigator.onLine){try{L=L.concat((await getDay(g)).text.split('\n').filter(Boolean).map(l=>JSON.parse(l)))}catch{}}
+ const sost=new Set(L.filter(e=>e.corregge).map(e=>e.corregge)),v={};
+ L.filter(e=>e.tipo=='diario'&&e.payload&&!sost.has(e.id)&&e.payload.giorno==g&&e.payload.momento==mom).sort((a,b)=>a.registrato_il<b.registrato_il?-1:1).forEach(e=>Object.assign(v,e.payload.campi));
+ form={...v};base={...v};marca()}
+$('#d-d').onchange=()=>{form={};base={};loadVals()};
+$('#d-save').onclick=()=>{const g=$('#d-d').value,nota=$('#d-nota').value.trim();if(!g)return msg('Scegli il giorno',1);
+ const ch={};Object.keys(form).forEach(k=>{if(JSON.stringify(form[k])!==JSON.stringify(base[k]))ch[k]=form[k]});const n=Object.keys(ch).length;
+ if(!n&&!nota)return msg('Niente di nuovo da salvare',1);
+ const retro=g!=today(),tsv=retro?isoLocal(new Date(`${g}T${mom=='sera'?'22:00':'07:00'}:00`)):isoLocal(new Date()),of=retro?'ricordo':'tap',now=isoLocal(new Date());
+ if(n)pending.push(ev('diario',tsv,of,now,{giorno:g,momento:mom,campi:ch}));
+ if(nota)pending.push(ev('nota',tsv,of,now,{giorno:g,momento:mom,testo:nota}));
+ savePending();$('#d-nota').value='';base={...form};msg('Salvato ✓');render();sync()};
+
 /* ---- interfaccia ---- */
-function show(t,keep){if(!keep&&editing)resetForms();['pasto','all','oggi'].forEach(x=>$('#'+x).hidden=x!=t);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));$('#cfg').hidden=true;$('main').hidden=false}
+function show(t,keep){if(!keep&&editing)resetForms();const dm=t=='mattina'||t=='sera';['pasto','all','oggi','diario'].forEach(x=>$('#'+x).hidden=x!=(dm?'diario':t));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));$('#cfg').hidden=true;$('main').hidden=false;if(dm){mom=t;openDiario()}}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.t));
 $('#lista').onclick=e=>{const b=e.target.closest('button');if(b)b.dataset.a=='del'?elimina(b.dataset.id):modifica(b.dataset.id)};
 $('#gear').onclick=()=>{$('#c-repo').value=cfg.repo;$('#c-tok').value=cfg.token;$('#c-dir').value=dir();$('main').hidden=true;$('#cfg').hidden=false};
@@ -150,12 +193,12 @@ $('#c-save').onclick=async()=>{const n={repo:$('#c-repo').value.trim(),token:$('
  if(n.dir!=dir()&&pending.length)return msg('Hai voci in coda: inviale prima di cambiare cartella',1);
  const old=cfg;cfg=n;
  try{const r=await api('README.md');if(r.status==401)throw new Error('token non valido');if(!r.ok)throw new Error('repo non trovato o token senza accesso ('+r.status+')');
-  LS.set('bt_cfg',cfg);remote={day:'',events:[]};msg('Connesso ✓');show('pasto');sync();loadRemote()}catch(e){cfg=old;msg('Connessione non riuscita: '+e.message,1)}};
+  LS.set('bt_cfg',cfg);remote={day:'',events:[]};msg('Connesso ✓');show('pasto');sync();loadRemote();loadReg()}catch(e){cfg=old;msg('Connessione non riuscita: '+e.message,1)}};
 $('#a-r').innerHTML='<option value="">—</option>'+[1,2,3,4,5,6,7,8,9,10].map(n=>`<option>${n}</option>`).join('');
 $('#a-a').innerHTML='<option value="">—</option>'+ATT.map(a=>`<option>${a}</option>`).join('');
 addEventListener('online',()=>{sync();loadRemote()});addEventListener('offline',status);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){sync();loadRemote()}});
-resetForms();render();sync();loadRemote();
+resetForms();render();sync();loadRemote();loadReg();
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
 </script>
 </body>
