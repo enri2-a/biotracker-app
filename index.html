@@ -37,12 +37,14 @@ input,select,textarea{display:block;width:100%;font:inherit;color:var(--fg);back
  <label>Cosa hai mangiato<textarea id="p-testo" rows="4" placeholder="Alimenti e quantità"></textarea></label>
  <div class="row"><label>Giorno<input type="date" id="p-d"></label><label>Ora<input type="time" id="p-t"></label></div>
  <button class="main" id="p-save">Salva pasto</button>
+ <button id="p-annulla" hidden style="width:100%;margin-top:8px">Annulla modifica</button>
 </section>
 <section id="all" hidden>
  <div class="row"><label>Giorno<input type="date" id="a-d"></label><label>Inizio<input type="time" id="a-i"></label><label>Fine<input type="time" id="a-f"></label></div>
  <label>Intensità percepita (1–10)<select id="a-r"></select></label>
  <label>Attività (facoltativa)<select id="a-a"></select></label>
  <button class="main" id="a-save">Salva allenamento</button>
+ <button id="a-annulla" hidden style="width:100%;margin-top:8px">Annulla modifica</button>
 </section>
 <section id="oggi" hidden><p style="color:var(--mut);font-size:14px">Voci scritte oggi. Si possono modificare o eliminare.</p><div id="lista"></div></section>
 </main>
@@ -106,7 +108,7 @@ function render(){
  const l=current();
  $('#lista').innerHTML=l.length?l.map(e=>`<div class="item">${e.tipo=='pasto'?'🍽':'🏃'} ${desc(e)}${pending.some(p=>p.id==e.id)?'<span class="tag">da inviare</span>':''}<div><button data-a="mod" data-id="${e.id}">Modifica</button><button data-a="del" data-id="${e.id}">Elimina</button></div></div>`).join(''):'<p>Nessuna voce oggi.</p>';
  status()}
-function status(){$('#st').textContent=(dir()!='events'?'PROVA · ':'')+(syncing?'invio…':pending.length?pending.length+' da inviare':navigator.onLine?'':'offline')}
+function status(){$('#st').textContent=[dir()!='events'?'PROVA':'',syncing?'invio…':pending.length?pending.length+' da inviare':navigator.onLine?'':'offline'].filter(Boolean).join(' · ')}
 
 /* ---- salvataggio, modifica, eliminazione ---- */
 function commit(tipo,ts,of,payload){
@@ -119,12 +121,12 @@ function elimina(id){
  savePending();render();sync()}
 function modifica(id){
  const e=current().find(x=>x.id==id);if(!e)return;editing={id,payload:e.payload};
- if(e.tipo=='pasto'){$('#p-testo').value=e.payload.testo;$('#p-d').value=dayOf(e.ts);$('#p-t').value=e.ts.slice(11,16);$('#p-save').textContent='Salva modifica';show('pasto')}
- else{$('#a-d').value=dayOf(e.ts);$('#a-i').value=e.ts.slice(11,16);$('#a-f').value=e.payload.fine.slice(11,16);$('#a-r').value=e.payload.rpe;$('#a-a').value=e.payload.attivita||'';$('#a-save').textContent='Salva modifica';show('all')}}
+ if(e.tipo=='pasto'){$('#p-testo').value=e.payload.testo;$('#p-d').value=dayOf(e.ts);$('#p-t').value=e.ts.slice(11,16);$('#p-save').textContent='Salva modifica';$('#p-annulla').hidden=false;show('pasto',true)}
+ else{$('#a-d').value=dayOf(e.ts);$('#a-i').value=e.ts.slice(11,16);$('#a-f').value=e.payload.fine.slice(11,16);$('#a-r').value=e.payload.rpe;$('#a-a').value=e.payload.attivita||'';$('#a-save').textContent='Salva modifica';$('#a-annulla').hidden=false;show('all',true)}}
 function resetForms(){
  const n=new Date(),t=pad(n.getHours())+':'+pad(n.getMinutes());editing=null;touched=false;
  $('#p-testo').value='';$('#p-d').value=$('#a-d').value=today();$('#p-t').value=t;$('#a-i').value=$('#a-f').value='';$('#a-r').value='';$('#a-a').value='';
- $('#p-save').textContent='Salva pasto';$('#a-save').textContent='Salva allenamento'}
+ $('#p-save').textContent='Salva pasto';$('#a-save').textContent='Salva allenamento';$('#p-annulla').hidden=$('#a-annulla').hidden=true}
 const ts=(d,t)=>isoLocal(new Date(`${d}T${t}:00`));
 $('#p-save').onclick=()=>{
  const testo=$('#p-testo').value.trim(),d=$('#p-d').value,t=$('#p-t').value;if(!testo||!d||!t)return msg('Scrivi cosa hai mangiato e l’ora',1);
@@ -135,10 +137,11 @@ $('#a-save').onclick=()=>{
  const d=$('#a-d').value,i=$('#a-i').value,f=$('#a-f').value,r=parseInt($('#a-r').value);if(!d||!i||!f||!r)return msg('Servono giorno, inizio, fine e intensità',1);
  const t0=ts(d,i),t1=ts(d,f);if(t1<=t0)return msg('La fine deve essere dopo l’inizio',1);
  const pl={fine:t1,rpe:r};if($('#a-a').value)pl.attivita=$('#a-a').value;commit('allenamento',t0,'ricordo',pl)};
+$('#p-annulla').onclick=$('#a-annulla').onclick=()=>{resetForms();show('oggi')};
 ['#p-d','#p-t'].forEach(s=>$(s).addEventListener('input',()=>touched=true));
 
 /* ---- interfaccia ---- */
-function show(t){['pasto','all','oggi'].forEach(x=>$('#'+x).hidden=x!=t);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));$('#cfg').hidden=true;$('main').hidden=false}
+function show(t,keep){if(!keep&&editing)resetForms();['pasto','all','oggi'].forEach(x=>$('#'+x).hidden=x!=t);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));$('#cfg').hidden=true;$('main').hidden=false}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.t));
 $('#lista').onclick=e=>{const b=e.target.closest('button');if(b)b.dataset.a=='del'?elimina(b.dataset.id):modifica(b.dataset.id)};
 $('#gear').onclick=()=>{$('#c-repo').value=cfg.repo;$('#c-tok').value=cfg.token;$('#c-dir').value=dir();$('main').hidden=true;$('#cfg').hidden=false};
