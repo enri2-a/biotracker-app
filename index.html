@@ -22,7 +22,7 @@ main,#cfg{padding:8px 16px 32px;max-width:560px;margin:0 auto}
 label{display:block;font-size:14px;color:var(--mut);margin:10px 0 0;flex:1}
 input,select,textarea{display:block;width:100%;font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;margin-top:4px}
 .row{display:flex;gap:8px}.main{width:100%;margin-top:16px;padding:12px;font-weight:600}
-.item{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px 12px;margin-top:8px}
+.item{white-space:pre-wrap;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px 12px;margin-top:8px}
 .item small{display:block;color:var(--mut)}.item div{display:flex;gap:8px;margin-top:8px}.item button{padding:4px 10px;font-size:14px}
 .tag{font-size:12px;color:var(--on);background:var(--ac);border-radius:6px;padding:1px 6px;margin-left:6px}
 #msg{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));background:var(--fg);color:var(--bg);border-radius:10px;padding:10px 14px}
@@ -55,6 +55,7 @@ nav{flex-wrap:wrap}nav button{flex:1 0 30%}
  <div id="d-box"></div>
  <label>Journal / note (facoltativo)<textarea id="d-nota" rows="4"></textarea></label>
  <button class="main" id="d-save">Salva</button>
+ <button id="d-annulla" hidden style="width:100%;margin-top:8px">Annulla modifica</button>
 </section>
 <section id="oggi" hidden><p style="color:var(--mut);font-size:14px">Voci scritte oggi. Si possono modificare o eliminare.</p><div id="lista"></div></section>
 </main>
@@ -111,12 +112,13 @@ async function loadRemote(){
 /* ---- stato attuale delle voci di oggi (correzioni applicate) ---- */
 function current(){
  const all=[...(remote.day==today()?remote.events:[]),...pending.filter(e=>dayOf(e.registrato_il)==today())],sost=new Set(all.filter(e=>e.corregge).map(e=>e.corregge));
- return all.filter(e=>!sost.has(e.id)&&e.payload!==null&&(e.tipo=='pasto'||e.tipo=='allenamento')).sort((a,b)=>a.ts<b.ts?-1:1)}
+ return all.filter(e=>!sost.has(e.id)&&e.payload!==null&&(e.tipo=='pasto'||e.tipo=='allenamento'||e.tipo=='nota')).sort((a,b)=>a.ts<b.ts?-1:1)}
 function desc(e){const p=e.payload,h=e.ts.slice(11,16),d=dayOf(e.ts)!=today()?e.ts.slice(8,10)+'/'+e.ts.slice(5,7)+' ':'';
+ if(e.tipo=='nota')return`${d}${h} · ${esc(p.testo)} <small>journal ${esc(p.momento||'')}</small>`;
  return e.tipo=='pasto'?`${d}${h} · ${esc(p.testo)}${p.stato_stima=='stimato'?'':' <small>da stimare</small>'}`:`${d}${h}–${p.fine.slice(11,16)} · RPE ${p.rpe}${p.attivita?' · '+esc(p.attivita):''}`}
 function render(){
  const l=current();
- $('#lista').innerHTML=l.length?l.map(e=>`<div class="item">${e.tipo=='pasto'?'🍽':'🏃'} ${desc(e)}${pending.some(p=>p.id==e.id)?'<span class="tag">da inviare</span>':''}<div><button data-a="mod" data-id="${e.id}">Modifica</button><button data-a="del" data-id="${e.id}">Elimina</button></div></div>`).join(''):'<p>Nessuna voce oggi.</p>';
+ $('#lista').innerHTML=l.length?l.map(e=>`<div class="item">${({pasto:'🍽',allenamento:'🏃',nota:'📝'})[e.tipo]} ${desc(e)}${pending.some(p=>p.id==e.id)?'<span class="tag">da inviare</span>':''}<div><button data-a="mod" data-id="${e.id}">Modifica</button><button data-a="del" data-id="${e.id}">Elimina</button></div></div>`).join(''):'<p>Nessuna voce oggi.</p>';
  status()}
 function status(){$('#st').textContent=[dir()!='events'?'PROVA':'',syncing?'invio…':pending.length?pending.length+' da inviare':navigator.onLine?'':'offline'].filter(Boolean).join(' · ')}
 
@@ -130,10 +132,12 @@ function elimina(id){
  if(p&&!p.corregge)pending=pending.filter(x=>x!==p);else if(p)p.payload=null;else pending.push(ev(e.tipo,e.ts,e.ora_fonte,isoLocal(new Date()),null,e.id));
  savePending();render();sync()}
 function modifica(id){
- const e=current().find(x=>x.id==id);if(!e)return;editing={id,payload:e.payload};
+ const e=current().find(x=>x.id==id);if(!e)return;editing={id,payload:e.payload,nota:e.tipo=='nota',ts:e.ts,of:e.ora_fonte};
+ if(e.tipo=='nota'){show(e.payload.momento=='mattina'?'mattina':'sera',true);$('#d-box').hidden=true;$('#d-d').value=e.payload.giorno;$('#d-nota').value=e.payload.testo;$('#d-save').textContent='Salva modifica';$('#d-annulla').hidden=false;return}
  if(e.tipo=='pasto'){$('#p-testo').value=e.payload.testo;$('#p-d').value=dayOf(e.ts);$('#p-t').value=e.ts.slice(11,16);$('#p-save').textContent='Salva modifica';$('#p-annulla').hidden=false;show('pasto',true)}
  else{$('#a-d').value=dayOf(e.ts);$('#a-i').value=e.ts.slice(11,16);$('#a-f').value=e.payload.fine.slice(11,16);$('#a-r').value=e.payload.rpe;$('#a-a').value=e.payload.attivita||'';$('#a-save').textContent='Salva modifica';$('#a-annulla').hidden=false;show('all',true)}}
 function resetForms(){
+ if(editing&&editing.nota)$('#d-nota').value='';$('#d-box').hidden=false;$('#d-save').textContent='Salva';$('#d-annulla').hidden=true;
  const n=new Date(),t=pad(n.getHours())+':'+pad(n.getMinutes());editing=null;touched=false;
  $('#p-testo').value='';$('#p-d').value=$('#a-d').value=today();$('#p-t').value=t;$('#a-i').value=$('#a-f').value='';$('#a-r').value='';$('#a-a').value='';
  $('#p-save').textContent='Salva pasto';$('#a-save').textContent='Salva allenamento';$('#p-annulla').hidden=$('#a-annulla').hidden=true}
@@ -147,7 +151,7 @@ $('#a-save').onclick=()=>{
  const d=$('#a-d').value,i=$('#a-i').value,f=$('#a-f').value,r=parseInt($('#a-r').value);if(!d||!i||!f||!r)return msg('Servono giorno, inizio, fine e intensità',1);
  const t0=ts(d,i),t1=ts(d,f);if(t1<=t0)return msg('La fine deve essere dopo l’inizio',1);
  const pl={fine:t1,rpe:r};if($('#a-a').value)pl.attivita=$('#a-a').value;commit('allenamento',t0,'ricordo',pl)};
-$('#p-annulla').onclick=$('#a-annulla').onclick=()=>{resetForms();show('oggi')};
+$('#p-annulla').onclick=$('#a-annulla').onclick=$('#d-annulla').onclick=()=>{resetForms();show('oggi')};
 ['#p-d','#p-t'].forEach(s=>$(s).addEventListener('input',()=>touched=true));
 
 /* ---- diario (mattina e sera): i campi vengono dal registro schema/campi.v1.json ---- */
@@ -175,7 +179,9 @@ async function loadVals(){const g=$('#d-d').value;let L=[...(remote.day==today()
  L.filter(e=>e.tipo=='diario'&&e.payload&&!sost.has(e.id)&&e.payload.giorno==g&&e.payload.momento==mom).sort((a,b)=>a.registrato_il<b.registrato_il?-1:1).forEach(e=>Object.assign(v,e.payload.campi));
  form={...v};base={...v};marca()}
 $('#d-d').onchange=()=>{form={};base={};loadVals()};
-$('#d-save').onclick=()=>{const g=$('#d-d').value,nota=$('#d-nota').value.trim();if(!g)return msg('Scegli il giorno',1);
+$('#d-save').onclick=()=>{const g=$('#d-d').value,nota=$('#d-nota').value.trim();
+ if(editing&&editing.nota){if(!nota)return msg('Testo vuoto: per cancellare la nota usa Elimina',1);return commit('nota',editing.ts,editing.of,{...editing.payload,testo:nota})}
+ if(!g)return msg('Scegli il giorno',1);
  const ch={};Object.keys(form).forEach(k=>{if(JSON.stringify(form[k])!==JSON.stringify(base[k]))ch[k]=form[k]});const n=Object.keys(ch).length;
  if(!n&&!nota)return msg('Niente di nuovo da salvare',1);
  const retro=g!=today(),tsv=retro?isoLocal(new Date(`${g}T${mom=='sera'?'22:00':'07:00'}:00`)):isoLocal(new Date()),of=retro?'ricordo':'tap',now=isoLocal(new Date());
